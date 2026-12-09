@@ -1,0 +1,21 @@
+services:
+  openlb-control-plane:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: openlb-control-plane
+    restart: unless-stopped
+    ports:
+      - "${OPENLB_PORT:-8060}:8060"
+    env_file:
+      - .env
+    environment:
+      DATA_DIR: /app/data
+      STATIC_DIST_DIR: /app/static_dist
+    volumes:
+      - ./data:/app/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8060/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
