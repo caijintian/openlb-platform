@@ -102,14 +102,16 @@ flowchart LR
 
 ### 方式一：Linux 单文件二进制部署（推荐，免 Node.js / 免 Python）
 
-单文件二进制内置完整前端控制台、后端控制面与 Python 运行时，开箱即用：
+单文件二进制内置完整前端控制台、后端控制面与 Python 运行时，提供 `amd64`（x86_64）与 `arm64`（aarch64）双架构发行包，开箱即用：
 
 **1. 解压并直接运行：**
 
 ```bash
-# 从 GitHub Releases 下载最新发行包后解压（或使用下方脚本自编译）
-tar -xzf openlb-linux-amd64.tar.gz
-cd openlb-linux-amd64
+# 自动识别 x86_64 (amd64) 或 aarch64 (arm64) 并下载最新发行包
+ARCH=$(uname -m | sed -e 's/x86_64/amd64/' -e 's/aarch64/arm64/')
+curl -LO "https://github.com/caijintian/openlb-platform/releases/latest/download/openlb-linux-${ARCH}.tar.gz"
+tar -xzf "openlb-linux-${ARCH}.tar.gz"
+cd "openlb-linux-${ARCH}"
 
 cp .env.example .env
 # 生产环境请务必修改 .env 中的 MASTER_KEY、JWT_SECRET 与管理员密码
