@@ -14,15 +14,32 @@ class LoginRequest(BaseModel):
 class UserCreate(BaseModel):
     username: str = Field(..., min_length=2, max_length=64)
     display_name: str = ""
-    password: str = Field(..., min_length=6, max_length=128)
-    role: str = Field(default="operator", pattern="^(admin|operator|viewer)$")
+    password: str = Field(..., min_length=4, max_length=128)
+    role: str = Field(default="sre_ops", min_length=1, max_length=64)
+    scope_type: str = Field(default="all", pattern="^(all|groups|instances)$")
+    scope_values: List[str] = Field(default_factory=list)
 
 
 class UserUpdate(BaseModel):
     display_name: Optional[str] = None
-    role: Optional[str] = Field(default=None, pattern="^(admin|operator|viewer)$")
+    role: Optional[str] = Field(default=None, min_length=1, max_length=64)
+    scope_type: Optional[str] = Field(default=None, pattern="^(all|groups|instances)$")
+    scope_values: Optional[List[str]] = None
     is_active: Optional[bool] = None
-    password: Optional[str] = Field(default=None, min_length=6, max_length=128)
+    password: Optional[str] = Field(default=None, min_length=4, max_length=128)
+
+
+class RoleCreate(BaseModel):
+    name: str = Field(..., min_length=1, max_length=128)
+    code: str = Field(default="", max_length=64)
+    description: str = Field(default="", max_length=255)
+    permissions: List[str] = Field(default_factory=list)
+
+
+class RoleUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=128)
+    description: Optional[str] = Field(default=None, max_length=255)
+    permissions: Optional[List[str]] = None
 
 
 class UserOut(BaseModel):
@@ -30,6 +47,10 @@ class UserOut(BaseModel):
     username: str
     display_name: str
     role: str
+    role_name: str = ""
+    permissions: List[str] = Field(default_factory=list)
+    scope_type: str = "all"
+    scope_values: List[str] = Field(default_factory=list)
     is_active: bool
     last_login_at: Optional[datetime]
     created_at: datetime
@@ -60,7 +81,7 @@ class CredentialOut(BaseModel):
 class ClusterCreate(BaseModel):
     name: str = Field(..., min_length=1, max_length=128)
     engine: str = Field(default="haproxy", pattern="^(haproxy|nginx)$")
-    environment: str = Field(default="prod", pattern="^(prod|staging|dev)$")
+    environment: str = Field(default="", max_length=64)
     description: str = ""
     keepalived_enabled: bool = False
     vip_address: str = ""
@@ -73,7 +94,7 @@ class ClusterCreate(BaseModel):
 
 class ClusterUpdate(BaseModel):
     name: Optional[str] = None
-    environment: Optional[str] = Field(default=None, pattern="^(prod|staging|dev)$")
+    environment: Optional[str] = Field(default=None, max_length=64)
     description: Optional[str] = None
     keepalived_enabled: Optional[bool] = None
     vip_address: Optional[str] = None
@@ -221,10 +242,19 @@ class CertUploadRequest(BaseModel):
 
 
 class CertSelfSignedRequest(BaseModel):
-    name: str = Field(..., min_length=1, max_length=128)
+    name: str = Field(default="", max_length=128)
     common_name: str = Field(..., min_length=1, max_length=255)
     san_domains: str = ""
-    valid_days: int = Field(default=365, ge=7, le=3650)
+    valid_days: int = Field(default=3650, ge=7, le=3650)
+
+
+class CertQuickIssueRequest(BaseModel):
+    domain_or_ip: str = Field(default="", max_length=255)
+    san_domains: str = Field(default="", max_length=512)
+    name: str = Field(default="", max_length=128)
+    valid_days: int = Field(default=3650, ge=7, le=3650)
+    cluster_id: Optional[int] = None
+    auto_sync: bool = False
 
 
 class PublishClusterRequest(BaseModel):

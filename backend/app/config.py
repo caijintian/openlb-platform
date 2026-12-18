@@ -22,7 +22,7 @@ class Settings:
         self.jwt_expire_minutes = int(os.getenv("JWT_EXPIRE_MINUTES", "720"))
 
         self.default_admin_user = os.getenv("ADMIN_USERNAME", "admin")
-        self.default_admin_password = os.getenv("ADMIN_PASSWORD", "Admin@123456")
+        self.default_admin_password = os.getenv("ADMIN_PASSWORD", "admin")
 
         self.static_dir = Path(
             os.getenv("STATIC_DIST_DIR", str(base_dir / "static_dist"))

@@ -1,403 +1,552 @@
-import React, { useEffect, useState } from 'react'
-import { DeleteOutlined, PlusOutlined } from '@ant-design/icons'
-import {
-  App as AntdApp,
-  Badge,
-  Button,
-  Card,
-  Drawer,
-  Form,
-  Input,
-  InputNumber,
-  Popconfirm,
-  Select,
-  Space,
-  Switch,
-  Table,
-  Tag
-} from 'antd'
+import React, { useEffect, useMemo, useState } from 'react'
+import { Link } from 'react-router-dom'
+import { CloudDownloadOutlined, ReloadOutlined, SearchOutlined } from '@ant-design/icons'
+import { App as AntdApp, Button, Drawer, Input, Popconfirm, Space, Table } from 'antd'
 import { api } from '../api/client'
+import {
+  ProtocolTag,
+  SoftTag,
+  getPoolHealthStats
+} from '../components/skyline/CloudBadges'
+import { BackendHealthBadge, WeightStepper } from '../components/skyline/WeightStepper'
 import { useAuth } from '../context/AuthContext'
 import { useCluster } from '../context/ClusterContext'
 import type { BackendServerItem, UpstreamPoolItem } from '../types'
 
+const ALGO_LABELS: Record<string, string> = {
+  roundrobin: '加权轮询',
+  leastconn: '最少连接',
+  source: '源 IP 哈希',
+  uri: 'URI 哈希'
+}
+
 export const PoolsPage: React.FC = () => {
   const { message } = AntdApp.useApp()
-  const { canWrite } = useAuth()
-  const { activeClusterId, activeCluster } = useCluster()
+  const { hasPerm } = useAuth()
+  const canControlTraffic = hasPerm('pool:traffic')
+  const canManageNode = hasPerm('node:manage')
+
+  const { clusters, allClusters, refreshClusters } = useCluster()
   const [pools, setPools] = useState<UpstreamPoolItem[]>([])
-  const [runtimeLog, setRuntimeLog] = useState('')
+  const [loading, setLoading] = useState(false)
+  const [syncingAll, setSyncingAll] = useState(false)
+  const [drawerPoolId, setDrawerPoolId] = useState<number | null>(null)
 
-  const [poolDrawerOpen, setPoolDrawerOpen] = useState(false)
-  const [poolForm] = Form.useForm()
-  const hcType = Form.useWatch('health_check_type', poolForm) || 'http'
+  const [clusterTab, setClusterTab] = useState<'all' | number>('all')
+  const [protoTab, setProtoTab] = useState<'all' | 'http' | 'tcp'>('all')
+  const [onlyAbnormal, setOnlyAbnormal] = useState(false)
+  const [keyword, setKeyword] = useState('')
 
-  const [serverPoolId, setServerPoolId] = useState<number | null>(null)
-  const [serverForm] = Form.useForm()
+  const handleSyncAllClusters = async () => {
+    const withNodes = allClusters.filter((c) => c.node_count > 0)
+    if (withNodes.length === 0) {
+      message.warning('暂无已接入节点的实例可同步')
+      return
+    }
+    setSyncingAll(true)
+    try {
+      await Promise.all(withNodes.map((c) => api.post(`/clusters/${c.id}/sync-remote`)))
+      message.success('已完成全部实例节点存量服务器组同步')
+      await Promise.all([loadPools(), refreshClusters()])
+    } finally {
+      setSyncingAll(false)
+    }
+  }
 
-  const loadPools = async (cid: number) => {
-    const res = await api.get<UpstreamPoolItem[]>('/routing/pools', { params: { cluster_id: cid } })
-    setPools(res.data)
+  const loadPools = async () => {
+    setLoading(true)
+    try {
+      const res = await api.get<UpstreamPoolItem[]>('/routing/pools')
+      setPools(res.data)
+    } finally {
+      setLoading(false)
+    }
   }
 
   useEffect(() => {
-    if (activeClusterId !== null) loadPools(activeClusterId)
-  }, [activeClusterId])
+    loadPools()
+  }, [])
 
-  const onCreatePool = async (values: any) => {
-    if (activeClusterId === null) return
-    await api.post('/routing/pools', { ...values, cluster_id: activeClusterId })
-    message.success('后端服务器组已创建')
-    setPoolDrawerOpen(false)
-    poolForm.resetFields()
-    await loadPools(activeClusterId)
-  }
+  const allowedClusterIds = useMemo(() => new Set(clusters.map((c) => c.id)), [clusters])
+  const clusterMap = useMemo(
+    () => Object.fromEntries(allClusters.map((c) => [c.id, c])),
+    [allClusters]
+  )
 
-  const onDeletePool = async (id: number) => {
-    if (activeClusterId === null) return
-    await api.delete(`/routing/pools/${id}`)
-    message.success('后端服务器组已删除')
-    await loadPools(activeClusterId)
-  }
+  const scopedPools = useMemo(
+    () => pools.filter((p) => allowedClusterIds.has(p.cluster_id)),
+    [pools, allowedClusterIds]
+  )
 
-  const onAddServer = async (values: any) => {
-    if (!serverPoolId || activeClusterId === null) return
-    await api.post('/routing/servers', { ...values, pool_id: serverPoolId })
-    message.success('后端服务器已添加')
-    setServerPoolId(null)
-    serverForm.resetFields()
-    await loadPools(activeClusterId)
-  }
+  const stats = useMemo(() => {
+    const total = scopedPools.length
+    const httpCount = scopedPools.filter((p) => p.protocol === 'http').length
+    const tcpCount = total - httpCount
+    let healthyMembers = 0
+    let totalMembers = 0
+    let drainCount = 0
+    let maintCount = 0
+    let abnormalPools = 0
+    let httpCheck = 0
+    let tcpCheck = 0
 
-  const onRuntimeControl = async (
+    scopedPools.forEach((p) => {
+      const h = getPoolHealthStats(p)
+      healthyMembers += h.healthy
+      totalMembers += h.total
+      drainCount += h.drain
+      maintCount += h.maint
+      if (h.total > 0 && h.healthy < h.total) abnormalPools += 1
+      if (p.health_check_type === 'http') httpCheck += 1
+      else if (p.health_check_type === 'tcp') tcpCheck += 1
+    })
+
+    return {
+      total,
+      httpCount,
+      tcpCount,
+      healthyMembers,
+      totalMembers,
+      healthPct: totalMembers > 0 ? Math.round((healthyMembers / totalMembers) * 100) : 100,
+      drainCount,
+      maintCount,
+      abnormalPools,
+      normalPools: total - abnormalPools,
+      httpCheck,
+      tcpCheck
+    }
+  }, [scopedPools])
+
+  const filtered = useMemo(() => {
+    const kw = keyword.trim().toLowerCase()
+    return scopedPools.filter((p) => {
+      if (clusterTab !== 'all' && p.cluster_id !== clusterTab) return false
+      if (protoTab !== 'all' && p.protocol !== protoTab) return false
+      if (onlyAbnormal) {
+        const h = getPoolHealthStats(p)
+        if (!(h.total > 0 && h.healthy < h.total)) return false
+      }
+      if (!kw) return true
+      const cl = clusterMap[p.cluster_id]
+      return (
+        p.name.toLowerCase().includes(kw) ||
+        (cl?.name || '').toLowerCase().includes(kw) ||
+        p.servers.some((s) => `${s.address}:${s.port}`.toLowerCase().includes(kw))
+      )
+    })
+  }, [scopedPools, clusterTab, protoTab, onlyAbnormal, keyword, clusterMap])
+
+  const activePool = pools.find((p) => p.id === drawerPoolId) || null
+
+  const runRuntime = async (
     srv: BackendServerItem,
     patch: { state?: 'ready' | 'drain' | 'maint'; weight?: number }
   ) => {
-    if (activeClusterId === null) return
-    const res = await api.post<{ logs: string[] }>(`/routing/servers/${srv.id}/runtime`, {
-      ...patch,
-      apply_live: true
-    })
-    setRuntimeLog(res.data.logs.join('\n'))
+    await api.post(`/routing/servers/${srv.id}/runtime`, { ...patch, apply_live: true })
     message.success(`已向 ${srv.name} 下发实时调控指令`)
-    await loadPools(activeClusterId)
+    await loadPools()
   }
-
-  const onDeleteServer = async (id: number) => {
-    if (activeClusterId === null) return
-    await api.delete(`/routing/servers/${id}`)
-    message.success('后端节点已移除')
-    await loadPools(activeClusterId)
-  }
-
-  const renderServersTable = (pool: UpstreamPoolItem) => (
-    <Table<BackendServerItem>
-      rowKey="id"
-      size="small"
-      pagination={false}
-      dataSource={pool.servers}
-      columns={[
-        {
-          title: '服务器名称',
-          dataIndex: 'name',
-          render: (v: string, r) => (
-            <Space size={6}>
-              <span className="font-medium">{v}</span>
-              {r.is_backup && <Tag>热备</Tag>}
-            </Space>
-          )
-        },
-        {
-          title: '后端地址',
-          render: (_, r) => (
-            <span className="font-mono text-xs text-[#4e5969]">
-              {r.address}:{r.port}
-            </span>
-          )
-        },
-        {
-          title: '权重',
-          dataIndex: 'weight',
-          render: (v: number) => <span className="font-mono text-xs">{v}</span>
-        },
-        {
-          title: '当前状态',
-          render: (_, r) => (
-            <Badge
-              status={
-                r.state === 'ready' ? 'success' : r.state === 'drain' ? 'warning' : 'error'
-              }
-              text={
-                <span className="font-mono text-xs">
-                  {r.state.toUpperCase()} · {r.runtime_status}
-                </span>
-              }
-            />
-          )
-        },
-        {
-          title: '会话与探活',
-          render: (_, r) => (
-            <span className="font-mono text-xs text-[#86909c]">
-              会话 {r.active_sessions} · {r.check_duration_ms}ms
-            </span>
-          )
-        },
-        {
-          title: '实时摘流与调权',
-          align: 'right',
-          render: (_, r) =>
-            canWrite && (
-              <Space size={6}>
-                <Button
-                  size="small"
-                  disabled={r.state === 'ready'}
-                  onClick={() => onRuntimeControl(r, { state: 'ready' })}
-                >
-                  上线
-                </Button>
-                <Popconfirm
-                  title="排空模式将不再分配新请求，存量连接处理完毕后下线，确认？"
-                  onConfirm={() => onRuntimeControl(r, { state: 'drain' })}
-                >
-                  <Button size="small" disabled={r.state === 'drain'}>
-                    排空
-                  </Button>
-                </Popconfirm>
-                <Popconfirm
-                  title="确认立即将此节点摘流进入维护状态？"
-                  onConfirm={() => onRuntimeControl(r, { state: 'maint' })}
-                >
-                  <Button size="small" danger disabled={r.state === 'maint'}>
-                    摘流
-                  </Button>
-                </Popconfirm>
-                <Button
-                  size="small"
-                  onClick={() => onRuntimeControl(r, { weight: r.weight >= 100 ? 50 : 100 })}
-                >
-                  权重 {r.weight >= 100 ? '→ 50' : '→ 100'}
-                </Button>
-                <Popconfirm title="确认删除此后端节点？" onConfirm={() => onDeleteServer(r.id)}>
-                  <Button type="link" size="small" danger icon={<DeleteOutlined />} />
-                </Popconfirm>
-              </Space>
-            )
-        }
-      ]}
-    />
-  )
 
   return (
-    <div className="space-y-4">
-      <Card
-        size="small"
-        bordered={false}
-        title={activeCluster ? `后端服务器组 · ${activeCluster.name}` : '后端服务器组'}
-        extra={
-          canWrite &&
-          activeClusterId !== null && (
+    <div className="space-y-3.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div className="flex items-center gap-2.5">
+          <h1 className="m-0 text-[17px] font-semibold text-[#1d2129]">后端服务器组</h1>
+          <SoftTag tone="blue">共 {stats.total} 个组</SoftTag>
+        </div>
+        {canManageNode && allClusters.some((c) => c.node_count > 0) && (
+          <Button
+            className="sky-btn-outline"
+            icon={<CloudDownloadOutlined />}
+            loading={syncingAll}
+            onClick={handleSyncAllClusters}
+          >
+            同步节点存量服务器组
+          </Button>
+        )}
+      </div>
+
+      {/* Scheme A: 4 Clean KPI Cards */}
+      <div className="alb-kpi-grid">
+        <div className="alb-kpi-card">
+          <div className="alb-kpi-top">
+            <span>服务器组总数</span>
+            <SoftTag tone="blue">{clusters.length} 个实例</SoftTag>
+          </div>
+          <div className="alb-kpi-val mono-num">
+            {stats.total}
+            <span className="text-[12px] font-normal text-[#86909c]">个后端组</span>
+          </div>
+          <div className="alb-kpi-sub">
+            <span>
+              HTTP <strong className="mono-num text-[#1d2129]">{stats.httpCount}</strong>
+            </span>
+            <span>
+              TCP <strong className="mono-num text-[#1d2129]">{stats.tcpCount}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="alb-kpi-card">
+          <div className="alb-kpi-top">
+            <span>后端成员健康度</span>
+            <SoftTag tone={stats.abnormalPools > 0 ? 'amber' : 'green'}>
+              健康率 {stats.healthPct}%
+            </SoftTag>
+          </div>
+          <div className="alb-kpi-val mono-num">
+            {stats.healthyMembers}
+            <span className="text-[12px] font-normal text-[#86909c]">
+              / {stats.totalMembers} 成员健康
+            </span>
+          </div>
+          <div className="alb-kpi-sub">
+            <span className={stats.abnormalPools > 0 ? 'text-[#cb2634]' : ''}>
+              异常组 <strong className="mono-num">{stats.abnormalPools}</strong>
+            </span>
+            <span>
+              正常组 <strong className="mono-num text-[#1d2129]">{stats.normalPools}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="alb-kpi-card">
+          <div className="alb-kpi-top">
+            <span>实时流量调度状态</span>
+            <SoftTag tone="slate">免重启热生效</SoftTag>
+          </div>
+          <div className="alb-kpi-val mono-num">
+            {stats.drainCount + stats.maintCount}
+            <span className="text-[12px] font-normal text-[#86909c]">台非满载成员</span>
+          </div>
+          <div className="alb-kpi-sub">
+            <span>
+              平滑排空 <strong className="mono-num text-[#d46b08]">{stats.drainCount}</strong>
+            </span>
+            <span>
+              摘流维护 <strong className="mono-num text-[#cb2634]">{stats.maintCount}</strong>
+            </span>
+          </div>
+        </div>
+
+        <div className="alb-kpi-card">
+          <div className="alb-kpi-top">
+            <span>健康检查覆盖</span>
+            <SoftTag tone="green">主动探测</SoftTag>
+          </div>
+          <div className="alb-kpi-val mono-num">
+            {stats.httpCheck + stats.tcpCheck}
+            <span className="text-[12px] font-normal text-[#86909c]">/ {stats.total} 组已启用</span>
+          </div>
+          <div className="alb-kpi-sub">
+            <span>
+              HTTP 探活 <strong className="mono-num text-[#1d2129]">{stats.httpCheck}</strong>
+            </span>
+            <span>
+              TCP 探活 <strong className="mono-num text-[#1d2129]">{stats.tcpCheck}</strong>
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Panel */}
+      <div className="sky-panel overflow-hidden">
+        <div className="flex flex-wrap items-center justify-between gap-2.5 border-b border-[#eef1f6] px-4 py-3">
+          <div className="flex flex-wrap items-center gap-2.5">
+            <div className="alb-seg-group">
+              <button
+                type="button"
+                className={`alb-seg-btn ${clusterTab === 'all' ? 'active' : ''}`}
+                onClick={() => setClusterTab('all')}
+              >
+                全部实例 ({stats.total})
+              </button>
+              {clusters.map((cl) => {
+                const cnt = scopedPools.filter((p) => p.cluster_id === cl.id).length
+                return (
+                  <button
+                    key={cl.id}
+                    type="button"
+                    className={`alb-seg-btn ${clusterTab === cl.id ? 'active' : ''}`}
+                    onClick={() => setClusterTab(cl.id)}
+                  >
+                    {cl.name} ({cnt})
+                  </button>
+                )
+              })}
+            </div>
+
+            <div className="alb-seg-group">
+              <button
+                type="button"
+                className={`alb-seg-btn ${protoTab === 'all' ? 'active' : ''}`}
+                onClick={() => setProtoTab('all')}
+              >
+                全部协议
+              </button>
+              <button
+                type="button"
+                className={`alb-seg-btn ${protoTab === 'http' ? 'active' : ''}`}
+                onClick={() => setProtoTab('http')}
+              >
+                HTTP ({stats.httpCount})
+              </button>
+              <button
+                type="button"
+                className={`alb-seg-btn ${protoTab === 'tcp' ? 'active' : ''}`}
+                onClick={() => setProtoTab('tcp')}
+              >
+                TCP ({stats.tcpCount})
+              </button>
+            </div>
+
+            {stats.abnormalPools > 0 && (
+              <button
+                type="button"
+                onClick={() => setOnlyAbnormal((v) => !v)}
+                className={`cursor-pointer rounded-[4px] border px-2.5 py-1 text-[12px] transition-colors ${
+                  onlyAbnormal
+                    ? 'border-[#ffccc7] bg-[#fff2f0] font-medium text-[#cb2634]'
+                    : 'border-[#e5e8ef] bg-white text-[#4e5969] hover:border-[#d0d7e2]'
+                }`}
+              >
+                仅看异常组 ({stats.abnormalPools})
+              </button>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            <Input
+              size="middle"
+              style={{ width: 200 }}
+              prefix={<SearchOutlined style={{ color: '#86909c' }} />}
+              value={keyword}
+              onChange={(e) => setKeyword(e.target.value)}
+              allowClear
+            />
             <Button
-              type="primary"
-              size="small"
-              icon={<PlusOutlined />}
-              onClick={() => setPoolDrawerOpen(true)}
-            >
-              新建服务器组
-            </Button>
-          )
-        }
-      >
+              size="middle"
+              icon={<ReloadOutlined spin={loading} />}
+              onClick={loadPools}
+              title="刷新"
+            />
+          </div>
+        </div>
+
         <Table<UpstreamPoolItem>
           rowKey="id"
-          size="middle"
-          pagination={false}
-          dataSource={pools}
-          expandable={{
-            defaultExpandAllRows: true,
-            expandedRowRender: (record) => renderServersTable(record)
-          }}
+          loading={loading}
+          scroll={{ x: 'max-content' }}
+          dataSource={filtered}
+          pagination={{ pageSize: 15, showSizeChanger: false }}
           columns={[
             {
-              title: '服务器组名称',
+              title: '后端服务器组',
               dataIndex: 'name',
-              render: (v: string) => <span className="font-medium text-[#1d2129]">{v}</span>
-            },
-            {
-              title: '协议',
-              dataIndex: 'protocol',
-              render: (v: string) => <Tag>{v.toUpperCase()}</Tag>
-            },
-            {
-              title: '调度算法',
-              dataIndex: 'balance_algo',
-              render: (v: string) => <span className="font-mono text-xs">{v}</span>
-            },
-            {
-              title: '健康检查',
-              render: (_, r) => (
-                <span className="font-mono text-xs text-[#4e5969]">
-                  {r.health_check_type}
-                  {r.health_check_type === 'http' ? ` ${r.health_check_uri}` : ''} ·{' '}
-                  {r.health_check_interval}ms
-                </span>
+              ellipsis: true,
+              render: (v: string, r) => (
+                <button
+                  type="button"
+                  onClick={() => setDrawerPoolId(r.id)}
+                  className="cursor-pointer border-0 bg-transparent p-0 font-semibold text-[#0064c8] hover:underline"
+                >
+                  {v}
+                </button>
               )
             },
             {
-              title: '后端数量',
-              render: (_, r) => <span className="font-mono text-xs">{r.servers.length} 台</span>
+              title: '所属实例',
+              dataIndex: 'cluster_id',
+              width: 102,
+              render: (cid: number) => {
+                const cl = clusterMap[cid]
+                if (!cl) return <span className="text-[#86909c]">-</span>
+                return (
+                  <div className="leading-tight whitespace-nowrap">
+                    <Link
+                      to={`/load-balancers/${cid}?tab=pools`}
+                      className="font-medium text-[#1d2129] hover:text-[#0064c8]"
+                    >
+                      {cl.name}
+                    </Link>
+                    <div className="mt-0.5 text-[10.5px] text-[#86909c]">
+                      {cl.engine === 'haproxy' ? 'HAProxy' : 'Nginx'}
+                    </div>
+                  </div>
+                )
+              }
+            },
+            {
+              title: '协议与算法',
+              width: 146,
+              render: (_, r) => (
+                <div className="flex items-center gap-1.5 whitespace-nowrap">
+                  <ProtocolTag protocol={r.protocol} />
+                  <span className="text-[12px] text-[#4e5969]">
+                    {ALGO_LABELS[r.balance_algo] || r.balance_algo}
+                  </span>
+                </div>
+              )
+            },
+            {
+              title: '健康探活',
+              width: 140,
+              ellipsis: true,
+              render: (_, r) =>
+                r.health_check_type === 'none' ? (
+                  <span className="text-[12px] text-[#86909c]">已关闭</span>
+                ) : (
+                  <span className="mono-num text-[12px] text-[#4e5969]">
+                    {r.health_check_type.toUpperCase()}
+                    {r.health_check_type === 'http' ? ` ${r.health_check_uri || '/'}` : ' 端口探活'}
+                  </span>
+                )
+            },
+            {
+              title: '成员健康分布',
+              width: 188,
+              render: (_, r) => {
+                const h = getPoolHealthStats(r)
+                const pct = h.total > 0 ? Math.round((h.healthy / h.total) * 100) : 0
+                const fillClass = pct === 100 ? '' : pct > 0 ? 'warn' : 'err'
+                const txtCls =
+                  h.total === 0
+                    ? 'text-[#86909c]'
+                    : h.healthy === h.total
+                    ? 'text-[#009a29]'
+                    : h.healthy > 0
+                    ? 'text-[#d46b08]'
+                    : 'text-[#cb2634]'
+                return (
+                  <div className="flex items-center gap-1.5 whitespace-nowrap">
+                    <span className="cloud-health-track">
+                      <span
+                        className={`cloud-health-fill ${fillClass}`}
+                        style={{ display: 'block', width: `${pct}%` }}
+                      />
+                    </span>
+                    <span className={`mono-num text-[12px] font-semibold ${txtCls}`}>
+                      {h.healthy}/{h.total}
+                    </span>
+                    {h.drain > 0 && <SoftTag tone="amber">排空 {h.drain}</SoftTag>}
+                    {h.maint > 0 && <SoftTag tone="red">摘流 {h.maint}</SoftTag>}
+                  </div>
+                )
+              }
             },
             {
               title: '操作',
+              width: 136,
               align: 'right',
-              render: (_, r) =>
-                canWrite && (
-                  <Space size={6}>
-                    <Button
-                      type="link"
-                      size="small"
-                      icon={<PlusOutlined />}
-                      onClick={() => setServerPoolId(r.id)}
-                    >
-                      添加后端
-                    </Button>
-                    <Popconfirm title="确认删除该服务器组？" onConfirm={() => onDeletePool(r.id)}>
-                      <Button type="link" size="small" danger icon={<DeleteOutlined />} />
-                    </Popconfirm>
-                  </Space>
-                )
+              render: (_, r) => (
+                <div className="whitespace-nowrap">
+                  <Button
+                    type="link"
+                    size="small"
+                    style={{ padding: 0 }}
+                    onClick={() => setDrawerPoolId(r.id)}
+                  >
+                    {canControlTraffic ? '流量调度' : '查看成员'}
+                  </Button>
+                  <span className="ali-sep">|</span>
+                  <Link
+                    to={`/load-balancers/${r.cluster_id}?tab=pools`}
+                    className="text-[12px] text-[#4e5969] hover:text-[#0064c8]"
+                  >
+                    实例详情
+                  </Link>
+                </div>
+              )
             }
           ]}
         />
-      </Card>
-
-      {runtimeLog && (
-        <Card
-          size="small"
-          bordered={false}
-          title="最近一次实时指令回执"
-          extra={
-            <Button type="link" size="small" onClick={() => setRuntimeLog('')}>
-              清空
-            </Button>
-          }
-        >
-          <pre className="code-viewer p-3">{runtimeLog}</pre>
-        </Card>
-      )}
+      </div>
 
       <Drawer
-        title="新建后端服务器组"
-        width={480}
-        open={poolDrawerOpen}
-        onClose={() => setPoolDrawerOpen(false)}
-        extra={
-          <Space>
-            <Button onClick={() => setPoolDrawerOpen(false)}>取消</Button>
-            <Button type="primary" onClick={() => poolForm.submit()}>
-              创建
-            </Button>
-          </Space>
-        }
+        title={activePool ? `后端成员实时调控：${activePool.name}` : '后端成员调控'}
+        width={780}
+        open={activePool !== null}
+        onClose={() => setDrawerPoolId(null)}
       >
-        <Form
-          form={poolForm}
-          layout="vertical"
-          initialValues={{
-            protocol: 'http',
-            balance_algo: 'roundrobin',
-            health_check_type: 'http',
-            health_check_uri: '/health',
-            health_check_interval: 3000,
-            health_check_fall: 3,
-            health_check_rise: 2,
-            keepalive_conns: 32
-          }}
-          onFinish={onCreatePool}
-        >
-          <Form.Item label="名称" name="name" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item label="协议" name="protocol">
-            <Select
-              options={[
-                { value: 'http', label: 'HTTP' },
-                { value: 'tcp', label: 'TCP' }
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="负载均衡算法" name="balance_algo">
-            <Select
-              options={[
-                { value: 'roundrobin', label: '轮询' },
-                { value: 'leastconn', label: '最小连接数' },
-                { value: 'source', label: '源地址哈希' },
-                { value: 'uri', label: 'URI 一致性哈希' }
-              ]}
-            />
-          </Form.Item>
-          <Form.Item label="健康检查方式" name="health_check_type">
-            <Select
-              options={[
-                { value: 'http', label: 'HTTP 探活' },
-                { value: 'tcp', label: 'TCP 端口探活' },
-                { value: 'none', label: '关闭探活' }
-              ]}
-            />
-          </Form.Item>
-          {hcType === 'http' && (
-            <Form.Item label="检查路径" name="health_check_uri">
-              <Input />
-            </Form.Item>
-          )}
-          <Form.Item label="检查周期 (ms)" name="health_check_interval">
-            <InputNumber min={500} max={60000} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item label="长连接池大小" name="keepalive_conns">
-            <InputNumber min={0} max={10000} style={{ width: '100%' }} />
-          </Form.Item>
-        </Form>
-      </Drawer>
-
-      <Drawer
-        title="添加后端服务器"
-        width={420}
-        open={serverPoolId !== null}
-        onClose={() => setServerPoolId(null)}
-        extra={
-          <Space>
-            <Button onClick={() => setServerPoolId(null)}>取消</Button>
-            <Button type="primary" onClick={() => serverForm.submit()}>
-              保存
-            </Button>
-          </Space>
-        }
-      >
-        <Form
-          form={serverForm}
-          layout="vertical"
-          initialValues={{ port: 8080, weight: 100, maxconn: 1000, is_backup: false }}
-          onFinish={onAddServer}
-        >
-          <Form.Item label="节点标识" name="name" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item label="服务器 IP" name="address" rules={[{ required: true }]}>
-            <Input />
-          </Form.Item>
-          <Form.Item label="端口" name="port" rules={[{ required: true }]}>
-            <InputNumber min={1} max={65535} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item label="权重" name="weight">
-            <InputNumber min={0} max={256} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item label="最大并发连接" name="maxconn">
-            <InputNumber min={0} max={1000000} style={{ width: '100%' }} />
-          </Form.Item>
-          <Form.Item label="设为热备节点" name="is_backup" valuePropName="checked">
-            <Switch size="small" />
-          </Form.Item>
-        </Form>
+        {activePool && (
+          <Table<BackendServerItem>
+            rowKey="id"
+            pagination={false}
+            dataSource={activePool.servers}
+            columns={[
+              {
+                title: '成员',
+                dataIndex: 'name',
+                render: (v: string, r) => (
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-medium text-[#1d2129]">{v}</span>
+                    {r.is_backup && <SoftTag tone="amber">热备</SoftTag>}
+                  </div>
+                )
+              },
+              {
+                title: '业务地址',
+                render: (_, r) => (
+                  <span className="mono-num text-[12px] text-[#4e5969]">
+                    {r.address}:{r.port}
+                  </span>
+                )
+              },
+              {
+                title: '健康与调度状态',
+                render: (_, r) => <BackendHealthBadge server={r} />
+              },
+              {
+                title: '权重',
+                width: 130,
+                render: (_, r) =>
+                  canControlTraffic ? (
+                    <WeightStepper
+                      value={r.weight}
+                      onCommit={(next) => runRuntime(r, { weight: next })}
+                    />
+                  ) : (
+                    <span className="mono-num">{r.weight}</span>
+                  )
+              },
+              ...(canControlTraffic
+                ? [
+                    {
+                      title: '状态控制',
+                      align: 'right' as const,
+                      render: (_: any, r: BackendServerItem) => (
+                        <Space size={6}>
+                          <Button
+                            size="small"
+                            disabled={r.state === 'ready'}
+                            onClick={() => runRuntime(r, { state: 'ready' })}
+                          >
+                            上线
+                          </Button>
+                          <Popconfirm
+                            title="确认切换该成员进入平滑排空？"
+                            onConfirm={() => runRuntime(r, { state: 'drain' })}
+                          >
+                            <Button size="small" disabled={r.state === 'drain'}>
+                              排空
+                            </Button>
+                          </Popconfirm>
+                          <Popconfirm
+                            title="确认将该成员摘流维护？"
+                            onConfirm={() => runRuntime(r, { state: 'maint' })}
+                          >
+                            <Button size="small" danger disabled={r.state === 'maint'}>
+                              摘流
+                            </Button>
+                          </Popconfirm>
+                        </Space>
+                      )
+                    }
+                  ]
+                : [])
+            ]}
+          />
+        )}
       </Drawer>
     </div>
   )

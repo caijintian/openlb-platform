@@ -6,7 +6,7 @@ from sqlalchemy.orm import Session
 from app.database import get_db
 from app.models import ConfigSnapshot, LBCluster, User
 from app.schemas import PublishClusterRequest
-from app.security import get_client_ip, get_current_user, require_roles
+from app.security import check_cluster_scope, get_client_ip, require_permissions
 from app.services.audit_service import write_audit
 from app.services.crypto_service import crypto_service
 from app.services.renderer_service import (
@@ -23,10 +23,11 @@ router = APIRouter(prefix="/api/releases", tags=["releases"])
 @router.get("/{cluster_id}/preview")
 def preview_cluster_config(
     cluster_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("lb:view")),
     db: Session = Depends(get_db),
 ):
     """Render live HAProxy or Nginx configs + Keepalived templates and diff against last snapshot."""
+    check_cluster_scope(db, current_user, cluster_id)
     cl = db.get(LBCluster, cluster_id)
     if not cl:
         raise HTTPException(status_code=404, detail="Cluster not found")
@@ -66,10 +67,11 @@ def publish_cluster(
     cluster_id: int,
     payload: PublishClusterRequest,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("lb:create")),
     db: Session = Depends(get_db),
 ):
     """Execute 4-stage atomic publish (Backup-first Canary -> Syntax check -> Reload -> Auto-rollback)."""
+    check_cluster_scope(db, current_user, cluster_id)
     cl = db.get(LBCluster, cluster_id)
     if not cl:
         raise HTTPException(status_code=404, detail="Cluster not found")
@@ -106,9 +108,10 @@ def publish_cluster(
 @router.get("/{cluster_id}/snapshots")
 def list_snapshots(
     cluster_id: int,
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("lb:view")),
     db: Session = Depends(get_db),
 ):
+    check_cluster_scope(db, current_user, cluster_id)
     snaps = (
         db.query(ConfigSnapshot)
         .filter(ConfigSnapshot.cluster_id == cluster_id)
@@ -140,10 +143,11 @@ def rollback_to_snapshot(
     snapshot_id: int,
     request: Request,
     dry_run: bool = False,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("lb:create")),
     db: Session = Depends(get_db),
 ):
     """Roll back a cluster to any historical configuration snapshot via atomic publish pipeline."""
+    check_cluster_scope(db, current_user, cluster_id)
     cl = db.get(LBCluster, cluster_id)
     target = db.get(ConfigSnapshot, snapshot_id)
     if not cl or not target or target.cluster_id != cl.id:

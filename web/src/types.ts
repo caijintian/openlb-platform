@@ -2,10 +2,35 @@ export interface User {
   id: number
   username: string
   display_name: string
-  role: 'admin' | 'operator' | 'viewer'
+  role: string
+  role_name: string
+  permissions: string[]
+  scope_type: 'all' | 'groups' | 'instances'
+  scope_values: string[]
   is_active: boolean
   last_login_at: string | null
   created_at: string
+}
+
+export interface PermissionItem {
+  code: string
+  label: string
+}
+
+export interface PermissionGroup {
+  group: string
+  items: PermissionItem[]
+}
+
+export interface RoleItem {
+  id: number
+  code: string
+  name: string
+  description: string
+  is_builtin: boolean
+  permissions: string[]
+  user_count: number
+  created_at: string | null
 }
 
 export interface CredentialItem {
@@ -45,6 +70,8 @@ export interface LBNodeItem {
   active_conns: number
   req_rate: number
   err_5xx_count: number
+  in_mbps: number
+  out_mbps: number
   last_error: string
   last_checked_at: string | null
 }
@@ -53,7 +80,8 @@ export interface LBClusterItem {
   id: number
   name: string
   engine: 'haproxy' | 'nginx'
-  environment: 'prod' | 'staging' | 'dev'
+  detected_engine_version?: string
+  environment: string
   description: string
   keepalived_enabled: boolean
   vip_address: string
@@ -61,6 +89,7 @@ export interface LBClusterItem {
   vrrp_router_id: number
   vrrp_interface: string
   vip_holder_node: string
+  vip_failover_active?: boolean
   global_custom_snippet: string
   config_version: number
   node_count: number
@@ -172,8 +201,72 @@ export interface AuditLogItem {
   username: string
   client_ip: string
   action: string
+  action_label?: string
   resource: string
+  resource_label?: string
   detail: string
+  detail_label?: string
   status: string
   created_at: string | null
+}
+
+export interface PortMetricMember {
+  id: number
+  name: string
+  share: number
+  bw_mbps: number
+  conns: number
+  rt_ms: number
+  status: string
+}
+
+export interface PortMetricItem {
+  key: string
+  listener_id: number
+  cluster_id: number
+  cluster_name: string
+  engine: string
+  group: string
+  listener_name: string
+  protocol: string
+  endpoint: string
+  in_mbps: number
+  out_mbps: number
+  qps: number
+  active_conns: number
+  ok_rate: string
+  err_5xx: number
+  load_pct: number
+  spark: number[]
+  in_series: number[]
+  out_series: number[]
+  qps_series: number[]
+  conns_series?: number[]
+  members: PortMetricMember[]
+}
+
+export interface InstanceMetricBrief {
+  in_mbps: number
+  out_mbps: number
+  qps: number
+  active_conns: number
+  spark: number[]
+}
+
+export interface PortMetricsResponse {
+  range: '15m' | '1h' | '6h' | '24h'
+  cluster_count: number
+  time_labels: string[]
+  summary: {
+    in_mbps: number
+    out_mbps: number
+    qps: number
+    active_conns: number
+    in_series: number[]
+    out_series: number[]
+    qps_series: number[]
+    conns_series?: number[]
+  }
+  ports: PortMetricItem[]
+  instances: Record<string, InstanceMetricBrief>
 }

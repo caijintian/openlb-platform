@@ -2,53 +2,713 @@
 @tailwind components;
 @tailwind utilities;
 
+:root {
+  --cloud-brand: #0064c8;
+  --cloud-brand-hover: #0052a6;
+  --cloud-brand-soft: #e8f3ff;
+  --cloud-brand-border: #b3d4ff;
+  --cloud-canvas: #f2f3f5;
+  --cloud-surface: #ffffff;
+  --cloud-border: #e5e6eb;
+  --cloud-border-strong: #d0d7e2;
+  --cloud-text: #1d2129;
+  --cloud-text-secondary: #4e5969;
+  --cloud-text-muted: #86909c;
+}
+
 html,
 body,
 #root {
   height: 100%;
   margin: 0;
-  background-color: #f2f3f5;
-  color: #1d2129;
-  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei',
-    sans-serif;
+  background-color: var(--cloud-canvas);
+  color: var(--cloud-text);
+  font-family: -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Helvetica Neue', 'Microsoft YaHei', sans-serif;
+  font-size: 12px;
   -webkit-font-smoothing: antialiased;
 }
 
-.code-viewer {
-  background: #14171f;
-  color: #e2e8f0;
-  font-family: 'JetBrains Mono', Consolas, 'Courier New', monospace;
-  font-size: 12px;
-  line-height: 1.65;
-  border-radius: 4px;
-  overflow: auto;
+.mono-num {
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, 'Liberation Mono', monospace;
+  font-variant-numeric: tabular-nums;
 }
 
-.code-viewer-header {
+/* ===== Scheme A: Aliyun SLB Pure-Light 48px Global Console Header ===== */
+.cloud-topbar {
+  height: 48px !important;
+  line-height: 48px !important;
+  background: #ffffff !important;
+  border-bottom: 1px solid #e5e6eb;
+  padding: 0 18px 0 0 !important;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 8px 14px;
-  background: #1d222d;
-  border-bottom: 1px solid #2b3140;
-  color: #94a3b8;
+  position: sticky;
+  top: 0;
+  z-index: 100;
+}
+
+.cloud-app-grid {
+  width: 48px;
+  height: 48px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border: 0;
+  border-right: 1px solid #e5e6eb;
+  background: #ffffff;
+  color: #4e5969;
+  cursor: pointer;
+  transition: background-color 0.15s, color 0.15s;
+}
+
+.cloud-app-grid:hover {
+  background: #f2f3f5;
+  color: #0064c8;
+}
+
+/* ===== Scheme A: Aliyun SLB Pure-White Grouped Product Sidebar ===== */
+.cloud-sider {
+  background: #ffffff !important;
+  border-right: 1px solid #e5e6eb !important;
+}
+
+.cloud-nav-group-title {
+  font-size: 11px;
+  font-weight: 500;
+  color: #86909c;
+  padding: 10px 12px 4px;
+  letter-spacing: 0.2px;
+  user-select: none;
+}
+
+.cloud-nav-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  height: 34px;
+  padding: 0 10px 0 12px;
+  margin: 0 8px 2px;
+  border-radius: 4px;
+  border: 0;
+  width: calc(100% - 16px);
+  background: transparent;
+  color: #4e5969;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background-color 0.12s ease, color 0.12s ease;
+}
+
+.cloud-nav-item:hover {
+  background: #f2f3f5;
+  color: #1d2129;
+}
+
+.cloud-nav-item.active {
+  background: #e8f3ff;
+  color: #0064c8;
+  font-weight: 600;
+}
+
+.cloud-nav-item.active::before {
+  content: '';
+  position: absolute;
+  left: 0;
+  top: 7px;
+  bottom: 7px;
+  width: 3px;
+  border-radius: 0 2px 2px 0;
+  background: #0064c8;
+}
+
+.cloud-nav-item.collapsed {
+  justify-content: center;
+  padding: 0;
+  margin: 0 8px 4px;
+  width: calc(100% - 16px);
+}
+
+.cloud-nav-item.collapsed.active::before {
+  display: none;
+}
+
+/* ===== Public Cloud Surface Panels ===== */
+.sky-panel {
+  background: #ffffff;
+  border: 1px solid #e5e6eb;
+  border-radius: 4px;
+  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+}
+
+.sky-panel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 11px 16px;
+  border-bottom: 1px solid #eff1f5;
+  background: #ffffff;
+  border-radius: 4px 4px 0 0;
+}
+
+.sky-panel-title {
+  font-size: 13px;
+  font-weight: 600;
+  color: #1d2129;
+  line-height: 20px;
+}
+
+/* Secondary Outline Button */
+.sky-btn-outline {
+  background: #ffffff !important;
+  border-color: #d0d7e2 !important;
+  color: #2c3545 !important;
+}
+
+.sky-btn-outline:hover {
+  background: #ffffff !important;
+  border-color: #0064c8 !important;
+  color: #0064c8 !important;
+}
+
+/* Public Cloud Soft-Tinted Status Pills & Metadata Badges */
+.cloud-status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+}
+
+.cloud-status-pill.tone-success {
+  background: #e8ffea;
+  color: #009a29;
+}
+
+.cloud-status-pill.tone-error {
+  background: #ffece8;
+  color: #cb2634;
+}
+
+.cloud-status-pill.tone-warning {
+  background: #fff7e8;
+  color: #d25f00;
+}
+
+.cloud-status-pill.tone-processing {
+  background: #e8f3ff;
+  color: #0064c8;
+}
+
+.cloud-status-pill.tone-default {
+  background: #f2f3f5;
+  color: #4e5969;
+}
+
+.sky-meta-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 7px;
+  height: 20px;
+  font-size: 11px;
+  line-height: 18px;
+  border-radius: 3px;
+  border: 1px solid #e5e6eb;
+  background: #f2f3f5;
+  color: #4e5969;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.sky-meta-badge-primary {
+  border-color: #b3d4ff;
+  background: #e8f3ff;
+  color: #0064c8;
+}
+
+.ali-sep {
+  color: #d8dee8;
+  margin: 0 6px;
+  user-select: none;
+}
+
+/* Flow Chain & Health Progress Bar */
+.cloud-flow-chain {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.cloud-flow-node {
+  padding: 2px 7px;
+  border-radius: 3px;
+  background: #f4f6fa;
+  border: 1px solid #e2e6ef;
+  color: #2c3545;
+  white-space: nowrap;
+}
+
+.cloud-health-track {
+  width: 44px;
+  height: 6px;
+  border-radius: 3px;
+  background: #ebedf2;
+  overflow: hidden;
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 6px;
+}
+
+.cloud-health-fill {
+  height: 100%;
+  border-radius: 3px;
+  background: #00b42a;
+}
+
+.cloud-health-fill.warn {
+  background: #ff7d00;
+}
+
+.cloud-health-fill.err {
+  background: #f53f3f;
+}
+
+/* Public Cloud Table Density */
+.ant-table-wrapper .ant-table-thead > tr > th {
+  background: #f7f8fa !important;
+  color: #525d6f !important;
+  font-weight: 600 !important;
+  font-size: 12px !important;
+  padding: 10px 11px !important;
+  border-bottom: 1px solid #eaedf2 !important;
+  white-space: nowrap !important;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr > td {
+  padding: 10px 11px !important;
+  font-size: 12px !important;
+  border-bottom: 1px solid #f0f2f6 !important;
+  color: #1d2129;
+}
+
+.ant-table-wrapper .ant-table-tbody > tr:hover > td {
+  background: #f7faff !important;
+}
+
+.ant-tabs-nav {
+  margin-bottom: 0 !important;
+}
+
+.skyline-detail-tabs > .ant-tabs-nav {
+  padding: 0 18px;
+  background: #ffffff;
+  border-bottom: 1px solid #eaedf2;
+}
+
+.skyline-detail-tabs > .ant-tabs-content-holder {
+  padding: 16px;
+  background: #ffffff;
+}
+
+/* Pure Solid Minimalist Login Background */
+.skyline-login-bg {
+  background-color: #f2f3f5;
+}
+
+/* Code & Diff Viewer */
+.sky-code-shell {
+  border: 1px solid #d0d7e2;
+  border-radius: 4px;
+  overflow: hidden;
+  background: #181d28;
+}
+
+.sky-code-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 7px 12px;
+  background: #202736;
+  border-bottom: 1px solid #303a4f;
+  color: #a7b4c9;
   font-size: 12px;
   font-family: 'JetBrains Mono', Consolas, monospace;
 }
 
-.ant-table-wrapper .ant-table-thead > tr > th {
-  background: #f7f8fa !important;
-  color: #4e5969 !important;
-  font-weight: 500 !important;
-  font-size: 12px !important;
-  padding: 10px 14px !important;
+.sky-code-pre {
+  margin: 0;
+  font-family: 'JetBrains Mono', Consolas, 'Courier New', monospace;
+  font-size: 12px;
+  line-height: 1.65;
+  color: #dbe3ee;
+  background: #181d28;
+  overflow: auto;
 }
 
-.ant-table-wrapper .ant-table-tbody > tr > td {
-  padding: 10px 14px !important;
-  font-size: 13px !important;
+/* Pixel-perfect Inline Weight Stepper */
+.weight-stepper {
+  display: inline-flex;
+  align-items: center;
+  height: 26px;
+  border: 1px solid #d0d7e2;
+  border-radius: 3px;
+  background: #ffffff;
+  overflow: hidden;
+  vertical-align: middle;
 }
 
-.ant-card {
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.03);
+.weight-stepper:focus-within {
+  border-color: #0064c8;
+  box-shadow: 0 0 0 2px rgba(0, 100, 200, 0.12);
+}
+
+.weight-step-btn {
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  margin: 0;
+  border: none;
+  background: #f7f8fa;
+  color: #4e5969;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background-color 0.15s ease, color 0.15s ease;
+}
+
+.weight-step-btn:hover:not(:disabled) {
+  background: #e8f3ff;
+  color: #0064c8;
+}
+
+.weight-step-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.weight-val-input {
+  width: 44px;
+  height: 24px;
+  padding: 0 4px;
+  margin: 0;
+  border: none;
+  border-left: 1px solid #e5e6eb;
+  border-right: 1px solid #e5e6eb;
+  text-align: center;
+  font-family: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+  font-weight: 600;
+  color: #1d2129;
+  background: #ffffff;
+  outline: none;
+}
+
+.ant-select-single .ant-select-selector .ant-select-selection-item {
+  color: #1d2129 !important;
+  font-weight: 400;
+}
+
+.ant-drawer-footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+  padding: 12px 20px !important;
+  background: #fafbfd;
+}
+
+/* Audit ActionTrail Category Tags, Structured KV Chips & Failure Row Highlight */
+.audit-act-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.audit-act-change {
+  background: #e8f3ff;
+  color: #0064c8;
+  border: 1px solid #cde2ff;
+}
+
+.audit-act-sync {
+  background: #e6fffb;
+  color: #008080;
+  border: 1px solid #b5f5ec;
+}
+
+.audit-act-auth {
+  background: #f2f3f5;
+  color: #4e5969;
+  border: 1px solid #e5e6eb;
+}
+
+.audit-act-danger {
+  background: #ffece8;
+  color: #cb2634;
+  border: 1px solid #fdcdc5;
+}
+
+.audit-act-traffic {
+  background: #fff7e8;
+  color: #d25f00;
+  border: 1px solid #ffe4ba;
+}
+
+.audit-kv-chip {
+  display: inline-flex;
+  align-items: center;
+  min-height: 20px;
+  padding: 1px 7px;
+  border-radius: 3px;
+  background: #f4f6fa;
+  border: 1px solid #e5e8ef;
+  font-size: 11px;
+  color: #4e5969;
+  line-height: 1.4;
+}
+
+.audit-kv-chip.err {
+  background: #fff2f0;
+  border-color: #ffccc7;
+  color: #cb2634;
+}
+
+.ant-table-tbody > tr.audit-row-failed > td {
+  background: #fffafa !important;
+}
+
+.ant-table-tbody > tr.audit-row-failed:hover > td {
+  background: #fff2f0 !important;
+}
+
+.ant-table-tbody > tr.audit-row-failed > td:first-child {
+  box-shadow: inset 3px 0 0 #f53f3f;
+}
+
+/* ===== Scheme A (v6): Aliyun ALB Data-Flow Unified Design System ===== */
+.alb-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.alb-kpi-grid-3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 12px;
+}
+
+@media (max-width: 1024px) {
+  .alb-kpi-grid,
+  .alb-kpi-grid-3 {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.alb-kpi-card {
+  background: #ffffff;
+  border: 1px solid #e5e8ef;
+  border-radius: 6px;
+  padding: 13px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.02);
+}
+
+.alb-kpi-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 12px;
+  color: #647084;
+}
+
+.alb-kpi-val {
+  font-size: 22px;
+  font-weight: 700;
+  color: #1d2129;
+  line-height: 1.2;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+}
+
+.alb-kpi-sub {
+  font-size: 11.5px;
+  color: #86909c;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+
+.alb-seg-group {
+  display: inline-flex;
+  align-items: center;
+  background: #f2f4f8;
+  padding: 3px;
+  border-radius: 5px;
+  gap: 2px;
+}
+
+.alb-seg-btn {
+  border: 0;
+  background: transparent;
+  padding: 4px 10px;
+  border-radius: 4px;
+  font-size: 12px;
+  color: #4e5969;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background-color 0.14s ease, color 0.14s ease, box-shadow 0.14s ease;
+}
+
+.alb-seg-btn:hover {
+  color: #1d2129;
+}
+
+.alb-seg-btn.active {
+  background: #ffffff;
+  color: #0064c8;
+  font-weight: 600;
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+}
+
+.alb-proto-tag {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1;
+  font-family: 'JetBrains Mono', Consolas, monospace;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.alb-proto-tag.proto-http {
+  background: #e8f3ff;
+  color: #0064c8;
+}
+
+.alb-proto-tag.proto-https {
+  background: #e8ffea;
+  color: #009a29;
+}
+
+.alb-proto-tag.proto-tcp {
+  background: #f2e8ff;
+  color: #6b21a8;
+}
+
+.alb-soft-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 3px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.alb-soft-tag.tone-blue {
+  background: #e8f3ff;
+  color: #0064c8;
+}
+
+.alb-soft-tag.tone-green {
+  background: #e8ffea;
+  color: #009a29;
+}
+
+.alb-soft-tag.tone-purple {
+  background: #f2e8ff;
+  color: #6b21a8;
+}
+
+.alb-soft-tag.tone-amber {
+  background: #fff7e8;
+  color: #d46b08;
+}
+
+.alb-soft-tag.tone-red {
+  background: #ffece8;
+  color: #cb2634;
+}
+
+.alb-soft-tag.tone-slate {
+  background: #f2f4f8;
+  color: #4e5969;
+}
+
+.alb-pool-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 3px 9px;
+  border-radius: 4px;
+  background: #f7f9fc;
+  border: 1px solid #ebeff5;
+  color: #1d2129;
+  font-size: 12px;
+  line-height: 1.4;
+  transition: border-color 0.14s ease, background-color 0.14s ease;
+}
+
+.alb-pool-chip.clickable {
+  cursor: pointer;
+}
+
+.alb-pool-chip.clickable:hover {
+  border-color: #94bfff;
+  background: #f0f7ff;
+}
+
+.alb-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+
+.alb-dot-green {
+  background: #00b42a;
+}
+
+.alb-dot-amber {
+  background: #ff7d00;
+}
+
+.alb-dot-red {
+  background: #f53f3f;
+}
+
+.alb-dot-gray {
+  background: #a9b2c0;
 }

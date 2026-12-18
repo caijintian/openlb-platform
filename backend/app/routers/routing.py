@@ -16,9 +16,14 @@ from app.schemas import (
     PoolCreate,
     PoolUpdate,
 )
-from app.security import get_client_ip, get_current_user, require_roles
+from app.security import (
+    check_cluster_scope,
+    get_allowed_cluster_ids,
+    get_client_ip,
+    require_permissions,
+)
 from app.services.audit_service import write_audit
-from app.services.ssh_service import runtime_set_server_state
+from app.services.ssh_service import hot_apply_cluster_config, runtime_set_server_state
 
 router = APIRouter(prefix="/api/routing", tags=["routing"])
 
@@ -87,12 +92,18 @@ def _serialize_listener(lr: ListenerRoute) -> dict:
 @router.get("/pools")
 def list_pools(
     cluster_id: Optional[int] = Query(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("pool:view", "lb:view", "listener:view")),
     db: Session = Depends(get_db),
 ):
     q = db.query(UpstreamPool)
+    allowed_ids = get_allowed_cluster_ids(db, current_user)
     if cluster_id is not None:
+        check_cluster_scope(db, current_user, cluster_id)
         q = q.filter(UpstreamPool.cluster_id == cluster_id)
+    elif allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        q = q.filter(UpstreamPool.cluster_id.in_(allowed_ids))
     return [_serialize_pool(p) for p in q.order_by(UpstreamPool.id.asc()).all()]
 
 
@@ -100,9 +111,10 @@ def list_pools(
 def create_pool(
     payload: PoolCreate,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("pool:manage")),
     db: Session = Depends(get_db),
 ):
+    check_cluster_scope(db, current_user, payload.cluster_id)
     if not db.get(LBCluster, payload.cluster_id):
         raise HTTPException(status_code=404, detail="Cluster not found")
     pool = UpstreamPool(
@@ -130,12 +142,13 @@ def update_pool(
     pool_id: int,
     payload: PoolUpdate,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("pool:manage")),
     db: Session = Depends(get_db),
 ):
     pool = db.get(UpstreamPool, pool_id)
     if not pool:
         raise HTTPException(status_code=404, detail="Pool not found")
+    check_cluster_scope(db, current_user, pool.cluster_id)
     for field in (
         "name",
         "protocol",
@@ -154,40 +167,57 @@ def update_pool(
     pool.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(pool)
+    cluster = db.get(LBCluster, pool.cluster_id)
+    apply_result = (
+        hot_apply_cluster_config(db, cluster, current_user.username, f"更新服务器组 {pool.name}")
+        if cluster
+        else None
+    )
     write_audit(db, current_user.username, "pool.update", f"pool:{pool.name}", "", "success", get_client_ip(request))
-    return _serialize_pool(pool)
+    out = _serialize_pool(pool)
+    out["apply_result"] = apply_result
+    return out
 
 
 @router.delete("/pools/{pool_id}")
 def delete_pool(
     pool_id: int,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("pool:manage")),
     db: Session = Depends(get_db),
 ):
     pool = db.get(UpstreamPool, pool_id)
     if not pool:
         raise HTTPException(status_code=404, detail="Pool not found")
+    check_cluster_scope(db, current_user, pool.cluster_id)
     db.query(ListenerRoute).filter(ListenerRoute.default_pool_id == pool_id).update(
         {ListenerRoute.default_pool_id: None}, synchronize_session=False
     )
     name = pool.name
+    cluster_id = pool.cluster_id
     db.delete(pool)
     db.commit()
+    cluster = db.get(LBCluster, cluster_id)
+    apply_result = (
+        hot_apply_cluster_config(db, cluster, current_user.username, f"删除服务器组 {name}")
+        if cluster
+        else None
+    )
     write_audit(db, current_user.username, "pool.delete", f"pool:{name}", "", "success", get_client_ip(request))
-    return {"message": "Pool deleted"}
+    return {"message": "Pool deleted", "apply_result": apply_result}
 
 
 @router.post("/servers", status_code=201)
 def add_backend_server(
     payload: BackendServerCreate,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("pool:member")),
     db: Session = Depends(get_db),
 ):
     pool = db.get(UpstreamPool, payload.pool_id)
     if not pool:
         raise HTTPException(status_code=404, detail="Pool not found")
+    check_cluster_scope(db, current_user, pool.cluster_id)
     srv = BackendServer(
         pool_id=pool.id,
         name=payload.name.strip(),
@@ -203,6 +233,12 @@ def add_backend_server(
     db.add(srv)
     db.commit()
     db.refresh(srv)
+    cluster = db.get(LBCluster, pool.cluster_id)
+    apply_result = (
+        hot_apply_cluster_config(db, cluster, current_user.username, f"添加后端成员 {srv.name}")
+        if cluster
+        else None
+    )
     write_audit(
         db,
         current_user.username,
@@ -212,7 +248,15 @@ def add_backend_server(
         "success",
         get_client_ip(request),
     )
-    return {"id": srv.id, "name": srv.name, "address": srv.address, "port": srv.port, "state": srv.state, "weight": srv.weight}
+    return {
+        "id": srv.id,
+        "name": srv.name,
+        "address": srv.address,
+        "port": srv.port,
+        "state": srv.state,
+        "weight": srv.weight,
+        "apply_result": apply_result,
+    }
 
 
 @router.post("/servers/{server_id}/runtime")
@@ -220,7 +264,7 @@ def control_backend_runtime(
     server_id: int,
     payload: BackendRuntimeAction,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("pool:traffic")),
     db: Session = Depends(get_db),
 ):
     """Switch backend server state (ready/drain/maint) or adjust weight live without process disruption."""
@@ -231,6 +275,7 @@ def control_backend_runtime(
     cluster = db.get(LBCluster, pool.cluster_id) if pool else None
     if not pool or not cluster:
         raise HTTPException(status_code=404, detail="Parent pool or cluster missing")
+    check_cluster_scope(db, current_user, cluster.id)
 
     res = runtime_set_server_state(
         db=db,
@@ -263,28 +308,44 @@ def control_backend_runtime(
 def remove_backend_server(
     server_id: int,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("pool:member")),
     db: Session = Depends(get_db),
 ):
     srv = db.get(BackendServer, server_id)
     if not srv:
         raise HTTPException(status_code=404, detail="Backend server not found")
     label = f"{srv.name}({srv.address}:{srv.port})"
+    pool = db.get(UpstreamPool, srv.pool_id)
+    cluster_id = pool.cluster_id if pool else None
+    if cluster_id is not None:
+        check_cluster_scope(db, current_user, cluster_id)
     db.delete(srv)
     db.commit()
+    cluster = db.get(LBCluster, cluster_id) if cluster_id else None
+    apply_result = (
+        hot_apply_cluster_config(db, cluster, current_user.username, f"移除后端成员 {label}")
+        if cluster
+        else None
+    )
     write_audit(db, current_user.username, "server.delete", f"server:{label}", "", "success", get_client_ip(request))
-    return {"message": "Server deleted"}
+    return {"message": "Server deleted", "apply_result": apply_result}
 
 
 @router.get("/listeners")
 def list_listeners(
     cluster_id: Optional[int] = Query(default=None),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("listener:view", "lb:view")),
     db: Session = Depends(get_db),
 ):
     q = db.query(ListenerRoute)
+    allowed_ids = get_allowed_cluster_ids(db, current_user)
     if cluster_id is not None:
+        check_cluster_scope(db, current_user, cluster_id)
         q = q.filter(ListenerRoute.cluster_id == cluster_id)
+    elif allowed_ids is not None:
+        if not allowed_ids:
+            return []
+        q = q.filter(ListenerRoute.cluster_id.in_(allowed_ids))
     return [_serialize_listener(lr) for lr in q.order_by(ListenerRoute.id.asc()).all()]
 
 
@@ -292,10 +353,12 @@ def list_listeners(
 def create_listener(
     payload: ListenerCreate,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("listener:write")),
     db: Session = Depends(get_db),
 ):
-    if not db.get(LBCluster, payload.cluster_id):
+    check_cluster_scope(db, current_user, payload.cluster_id)
+    cluster = db.get(LBCluster, payload.cluster_id)
+    if not cluster:
         raise HTTPException(status_code=404, detail="Cluster not found")
     lr = ListenerRoute(
         cluster_id=payload.cluster_id,
@@ -321,8 +384,21 @@ def create_listener(
     db.add(lr)
     db.commit()
     db.refresh(lr)
-    write_audit(db, current_user.username, "listener.create", f"listener:{lr.name}", f"{lr.protocol}:{lr.bind_port}", "success", get_client_ip(request))
-    return _serialize_listener(lr)
+    apply_result = hot_apply_cluster_config(
+        db, cluster, current_user.username, f"创建监听 {lr.name} ({lr.protocol}:{lr.bind_port})"
+    )
+    write_audit(
+        db,
+        current_user.username,
+        "listener.create",
+        f"listener:{lr.name}",
+        f"{lr.protocol}:{lr.bind_port}, synced={apply_result.get('applied')}",
+        "success" if apply_result.get("status") != "failed" else "failed",
+        get_client_ip(request),
+    )
+    out = _serialize_listener(lr)
+    out["apply_result"] = apply_result
+    return out
 
 
 @router.put("/listeners/{listener_id}")
@@ -330,12 +406,13 @@ def update_listener(
     listener_id: int,
     payload: ListenerUpdate,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("listener:write")),
     db: Session = Depends(get_db),
 ):
     lr = db.get(ListenerRoute, listener_id)
     if not lr:
         raise HTTPException(status_code=404, detail="Listener not found")
+    check_cluster_scope(db, current_user, lr.cluster_id)
     for field in (
         "name",
         "protocol",
@@ -364,22 +441,46 @@ def update_listener(
     lr.updated_at = datetime.now(timezone.utc)
     db.commit()
     db.refresh(lr)
-    write_audit(db, current_user.username, "listener.update", f"listener:{lr.name}", f"enabled={lr.enabled}", "success", get_client_ip(request))
-    return _serialize_listener(lr)
+    cluster = db.get(LBCluster, lr.cluster_id)
+    apply_result = (
+        hot_apply_cluster_config(db, cluster, current_user.username, f"修改监听 {lr.name}")
+        if cluster
+        else None
+    )
+    write_audit(
+        db,
+        current_user.username,
+        "listener.update",
+        f"listener:{lr.name}",
+        f"enabled={lr.enabled}, synced={bool(apply_result and apply_result.get('applied'))}",
+        "success" if not apply_result or apply_result.get("status") != "failed" else "failed",
+        get_client_ip(request),
+    )
+    out = _serialize_listener(lr)
+    out["apply_result"] = apply_result
+    return out
 
 
 @router.delete("/listeners/{listener_id}")
 def delete_listener(
     listener_id: int,
     request: Request,
-    current_user: User = Depends(require_roles("admin", "operator")),
+    current_user: User = Depends(require_permissions("listener:delete")),
     db: Session = Depends(get_db),
 ):
     lr = db.get(ListenerRoute, listener_id)
     if not lr:
         raise HTTPException(status_code=404, detail="Listener not found")
+    check_cluster_scope(db, current_user, lr.cluster_id)
     name = lr.name
+    cluster_id = lr.cluster_id
     db.delete(lr)
     db.commit()
+    cluster = db.get(LBCluster, cluster_id)
+    apply_result = (
+        hot_apply_cluster_config(db, cluster, current_user.username, f"删除监听 {name}")
+        if cluster
+        else None
+    )
     write_audit(db, current_user.username, "listener.delete", f"listener:{name}", "", "success", get_client_ip(request))
-    return {"message": "Listener deleted"}
+    return {"message": "Listener deleted", "apply_result": apply_result}

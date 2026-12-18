@@ -22,9 +22,20 @@ from app.models import (
     User,
 )
 from app.schemas import NotifyChannelCreate
-from app.security import get_client_ip, get_current_user, require_roles
-from app.services.audit_service import write_audit
+from app.security import (
+    get_allowed_cluster_ids,
+    get_client_ip,
+    require_permissions,
+)
+from app.services.audit_service import (
+    ACTION_LABELS,
+    format_audit_action,
+    format_audit_detail,
+    format_audit_resource,
+    write_audit,
+)
 from app.services.crypto_service import crypto_service
+from app.services.metrics_service import collect_all_port_metrics, query_port_metrics
 from app.services.notify_service import send_webhook_sync
 from app.services.telemetry_service import render_prometheus_metrics
 
@@ -39,24 +50,40 @@ def _mask_url(url: str) -> str:
 
 @router.get("/dashboard/summary")
 def get_dashboard_summary(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("monitor:view", "lb:view")),
     db: Session = Depends(get_db),
 ):
-    total_clusters = db.query(func.count(LBCluster.id)).scalar() or 0
-    haproxy_clusters = db.query(func.count(LBCluster.id)).filter(LBCluster.engine == "haproxy").scalar() or 0
-    nginx_clusters = db.query(func.count(LBCluster.id)).filter(LBCluster.engine == "nginx").scalar() or 0
+    allowed_ids = get_allowed_cluster_ids(db, current_user)
+    cl_q = db.query(LBCluster)
+    node_q = db.query(LBNode)
+    pool_q = db.query(UpstreamPool)
+    lr_q = db.query(ListenerRoute)
+    snap_q = db.query(ConfigSnapshot)
+    if allowed_ids is not None:
+        id_list = list(allowed_ids) if allowed_ids else [-1]
+        cl_q = cl_q.filter(LBCluster.id.in_(id_list))
+        node_q = node_q.filter(LBNode.cluster_id.in_(id_list))
+        pool_q = pool_q.filter(UpstreamPool.cluster_id.in_(id_list))
+        lr_q = lr_q.filter(ListenerRoute.cluster_id.in_(id_list))
+        snap_q = snap_q.filter(ConfigSnapshot.cluster_id.in_(id_list))
 
-    total_nodes = db.query(func.count(LBNode.id)).scalar() or 0
-    online_nodes = db.query(func.count(LBNode.id)).filter(LBNode.status == "online").scalar() or 0
-    drift_nodes = db.query(func.count(LBNode.id)).filter(LBNode.drift_detected.is_(True)).scalar() or 0
-    total_conns = db.query(func.coalesce(func.sum(LBNode.active_conns), 0)).scalar() or 0
+    total_clusters = cl_q.count()
+    haproxy_clusters = cl_q.filter(LBCluster.engine == "haproxy").count()
+    nginx_clusters = cl_q.filter(LBCluster.engine == "nginx").count()
 
-    total_pools = db.query(func.count(UpstreamPool.id)).scalar() or 0
-    total_servers = db.query(func.count(BackendServer.id)).scalar() or 0
-    ready_servers = db.query(func.count(BackendServer.id)).filter(BackendServer.state == "ready").scalar() or 0
-    drained_servers = db.query(func.count(BackendServer.id)).filter(BackendServer.state == "drain").scalar() or 0
-    maint_servers = db.query(func.count(BackendServer.id)).filter(BackendServer.state == "maint").scalar() or 0
-    total_listeners = db.query(func.count(ListenerRoute.id)).scalar() or 0
+    total_nodes = node_q.count()
+    online_nodes = node_q.filter(LBNode.status == "online").count()
+    drift_nodes = node_q.filter(LBNode.drift_detected.is_(True)).count()
+    total_conns = sum(int(n.active_conns or 0) for n in node_q.all())
+
+    pool_ids = [p.id for p in pool_q.all()]
+    total_pools = len(pool_ids)
+    srv_q = db.query(BackendServer).filter(BackendServer.pool_id.in_(pool_ids if pool_ids else [-1]))
+    total_servers = srv_q.count()
+    ready_servers = srv_q.filter(BackendServer.state == "ready").count()
+    drained_servers = srv_q.filter(BackendServer.state == "drain").count()
+    maint_servers = srv_q.filter(BackendServer.state == "maint").count()
+    total_listeners = lr_q.count()
 
     now = datetime.now(timezone.utc)
     certs = db.query(SSLCertificate).all()
@@ -67,8 +94,8 @@ def get_dashboard_summary(
             if (exp - now).days <= 30:
                 expiring_certs += 1
 
-    recent_snaps = db.query(ConfigSnapshot).order_by(ConfigSnapshot.id.desc()).limit(8).all()
-    cluster_names = {c.id: c.name for c in db.query(LBCluster).all()}
+    recent_snaps = snap_q.order_by(ConfigSnapshot.id.desc()).limit(8).all()
+    cluster_names = {c.id: c.name for c in cl_q.all()}
     recent_audits = db.query(AuditLog).order_by(AuditLog.id.desc()).limit(8).all()
 
     return {
@@ -126,9 +153,30 @@ def prometheus_metrics(db: Session = Depends(get_db)):
     )
 
 
+@router.get("/metrics/ports")
+def get_port_metrics(
+    range_key: str = Query(default="1h", alias="range", pattern="^(15m|1h|6h|24h)$"),
+    cluster_id: Optional[int] = Query(default=None),
+    current_user: User = Depends(require_permissions("monitor:view", "lb:view")),
+    db: Session = Depends(get_db),
+):
+    """Return real-time & time-series LB listener port bandwidth, QPS, concurrency, and member share."""
+    allowed_ids = get_allowed_cluster_ids(db, current_user)
+    return query_port_metrics(db, range_key=range_key, cluster_id=cluster_id, allowed_cluster_ids=allowed_ids)
+
+
+@router.post("/metrics/ports/collect")
+def trigger_port_metrics_collect(
+    current_user: User = Depends(require_permissions("node:manage", "lb:create")),
+):
+    """Immediately probe managed LB nodes to sample port bandwidth and load metrics."""
+    probed = collect_all_port_metrics()
+    return {"probed_nodes": probed}
+
+
 @router.get("/governance/notifications")
 def list_notifications(
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("notify:manage", "iam:manage")),
     db: Session = Depends(get_db),
 ):
     items = db.query(NotifyChannel).order_by(NotifyChannel.id.desc()).all()
@@ -151,7 +199,7 @@ def list_notifications(
 def create_notification(
     payload: NotifyChannelCreate,
     request: Request,
-    current_user: User = Depends(require_roles("admin")),
+    current_user: User = Depends(require_permissions("notify:manage")),
     db: Session = Depends(get_db),
 ):
     ch = NotifyChannel(
@@ -174,7 +222,7 @@ def create_notification(
 def test_notification(
     channel_id: int,
     request: Request,
-    current_user: User = Depends(require_roles("admin")),
+    current_user: User = Depends(require_permissions("notify:manage")),
     db: Session = Depends(get_db),
 ):
     ch = db.get(NotifyChannel, channel_id)
@@ -192,7 +240,7 @@ def test_notification(
 def delete_notification(
     channel_id: int,
     request: Request,
-    current_user: User = Depends(require_roles("admin")),
+    current_user: User = Depends(require_permissions("notify:manage")),
     db: Session = Depends(get_db),
 ):
     ch = db.get(NotifyChannel, channel_id)
@@ -212,18 +260,31 @@ def list_audit_logs(
     status: Optional[str] = Query(default=None),
     limit: int = Query(default=100, ge=1, le=500),
     offset: int = Query(default=0, ge=0),
-    current_user: User = Depends(get_current_user),
+    current_user: User = Depends(require_permissions("audit:view")),
     db: Session = Depends(get_db),
 ):
     q = db.query(AuditLog)
     if username:
         q = q.filter(AuditLog.username.ilike(f"%{username.strip()}%"))
     if action:
-        q = q.filter(AuditLog.action.ilike(f"%{action.strip()}%"))
+        act_kw = action.strip()
+        matched_codes = [k for k, lbl in ACTION_LABELS.items() if act_kw in lbl or act_kw.lower() in k]
+        if matched_codes:
+            q = q.filter(AuditLog.action.in_(matched_codes))
+        else:
+            q = q.filter(AuditLog.action.ilike(f"%{act_kw}%"))
     if status:
         q = q.filter(AuditLog.status == status.strip())
     total = q.count()
     items = q.order_by(AuditLog.id.desc()).offset(offset).limit(limit).all()
+
+    def _iso_utc(dt: Optional[datetime]) -> Optional[str]:
+        if not dt:
+            return None
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        return dt.isoformat()
+
     return {
         "total": total,
         "items": [
@@ -232,10 +293,13 @@ def list_audit_logs(
                 "username": a.username,
                 "client_ip": a.client_ip,
                 "action": a.action,
+                "action_label": format_audit_action(a.action),
                 "resource": a.resource,
+                "resource_label": format_audit_resource(a.resource),
                 "detail": a.detail,
+                "detail_label": format_audit_detail(a.action, a.detail),
                 "status": a.status,
-                "created_at": a.created_at.isoformat() if a.created_at else None,
+                "created_at": _iso_utc(a.created_at),
             }
             for a in items
         ],

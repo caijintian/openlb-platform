@@ -13,7 +13,8 @@ os.environ["DATABASE_URL"] = f"sqlite:///{(_TEMP_ROOT / 'data' / 'test.db').as_p
 os.environ["MASTER_KEY"] = "openlb-pytest-master-key-2026"
 os.environ["JWT_SECRET"] = "openlb-pytest-jwt-secret-2026"
 os.environ["ADMIN_USERNAME"] = "admin"
-os.environ["ADMIN_PASSWORD"] = "Admin@123456"
+os.environ["ADMIN_PASSWORD"] = "admin"
+os.environ["DISABLE_SCHEDULER"] = "1"
 
 from fastapi.testclient import TestClient  # noqa: E402
 from app.main import app  # noqa: E402
@@ -29,7 +30,7 @@ def client():
 def admin_headers(client: TestClient) -> dict:
     resp = client.post(
         "/api/auth/login",
-        json={"username": "admin", "password": "Admin@123456"},
+        json={"username": "admin", "password": "admin"},
     )
     assert resp.status_code == 200, resp.text
     return {"Authorization": f"Bearer {resp.json()['access_token']}"}

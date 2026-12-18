@@ -3,7 +3,7 @@
 from datetime import datetime, timezone
 from typing import List, Optional
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Text
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
 from .database import Base
@@ -13,6 +13,19 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+class Role(Base):
+    __tablename__ = "roles"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    code: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    name: Mapped[str] = mapped_column(String(128))
+    description: Mapped[str] = mapped_column(String(255), default="")
+    is_builtin: Mapped[bool] = mapped_column(Boolean, default=False)
+    permissions_json: Mapped[str] = mapped_column(Text, default="[]")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -20,7 +33,9 @@ class User(Base):
     username: Mapped[str] = mapped_column(String(64), unique=True, index=True)
     display_name: Mapped[str] = mapped_column(String(128), default="")
     password_hash: Mapped[str] = mapped_column(String(256))
-    role: Mapped[str] = mapped_column(String(32), default="operator")  # admin|operator|viewer
+    role: Mapped[str] = mapped_column(String(64), default="sre_ops")
+    scope_type: Mapped[str] = mapped_column(String(32), default="all")  # all|groups|instances
+    scope_values_json: Mapped[str] = mapped_column(Text, default="[]")
     is_active: Mapped[bool] = mapped_column(Boolean, default=True)
     last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -47,7 +62,7 @@ class LBCluster(Base):
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     name: Mapped[str] = mapped_column(String(128), unique=True, index=True)
     engine: Mapped[str] = mapped_column(String(32), default="haproxy")  # haproxy|nginx
-    environment: Mapped[str] = mapped_column(String(32), default="prod")  # prod|staging|dev
+    environment: Mapped[str] = mapped_column(String(64), default="")  # user-defined group tag
     description: Mapped[str] = mapped_column(String(255), default="")
 
     # Keepalived VRRP HA settings
@@ -74,6 +89,9 @@ class LBCluster(Base):
     )
     snapshots: Mapped[List["ConfigSnapshot"]] = relationship(
         "ConfigSnapshot", back_populates="cluster", cascade="all, delete-orphan"
+    )
+    metric_samples: Mapped[List["PortMetricSample"]] = relationship(
+        "PortMetricSample", back_populates="cluster", cascade="all, delete-orphan"
     )
 
 
@@ -113,6 +131,8 @@ class LBNode(Base):
     active_conns: Mapped[int] = mapped_column(Integer, default=0)
     req_rate: Mapped[int] = mapped_column(Integer, default=0)
     err_5xx_count: Mapped[int] = mapped_column(Integer, default=0)
+    in_mbps: Mapped[float] = mapped_column(Float, default=0.0)
+    out_mbps: Mapped[float] = mapped_column(Float, default=0.0)
     last_error: Mapped[str] = mapped_column(String(512), default="")
     last_checked_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -263,3 +283,25 @@ class AuditLog(Base):
     detail: Mapped[str] = mapped_column(Text, default="")
     status: Mapped[str] = mapped_column(String(32), default="success")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
+
+
+class PortMetricSample(Base):
+    __tablename__ = "port_metric_samples"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
+    cluster_id: Mapped[int] = mapped_column(ForeignKey("lb_clusters.id"), index=True)
+    listener_id: Mapped[Optional[int]] = mapped_column(
+        ForeignKey("listener_routes.id", ondelete="SET NULL"), nullable=True, index=True
+    )
+    listener_name: Mapped[str] = mapped_column(String(128), index=True)
+    bind_port: Mapped[int] = mapped_column(Integer, default=0)
+    protocol: Mapped[str] = mapped_column(String(16), default="tcp")
+    in_mbps: Mapped[float] = mapped_column(Float, default=0.0)
+    out_mbps: Mapped[float] = mapped_column(Float, default=0.0)
+    qps: Mapped[int] = mapped_column(Integer, default=0)
+    active_conns: Mapped[int] = mapped_column(Integer, default=0)
+    err_5xx: Mapped[int] = mapped_column(Integer, default=0)
+    load_pct: Mapped[int] = mapped_column(Integer, default=0)
+    sampled_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, index=True)
+
+    cluster: Mapped["LBCluster"] = relationship("LBCluster", back_populates="metric_samples")

@@ -1,13 +1,15 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from 'react'
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api } from '../api/client'
 import type { LBClusterItem } from '../types'
 import { useAuth } from './AuthContext'
 
 interface ClusterContextValue {
+  allClusters: LBClusterItem[]
   clusters: LBClusterItem[]
-  activeClusterId: number | null
-  activeCluster: LBClusterItem | null
-  setActiveClusterId: (id: number) => void
+  groups: string[]
+  groupFilter: string
+  setGroupFilter: (group: string) => void
+  loading: boolean
   refreshClusters: () => Promise<void>
 }
 
@@ -15,32 +17,48 @@ const ClusterContext = createContext<ClusterContextValue | null>(null)
 
 export const ClusterProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { user } = useAuth()
-  const [clusters, setClusters] = useState<LBClusterItem[]>([])
-  const [activeClusterId, setActiveClusterId] = useState<number | null>(null)
+  const [allClusters, setAllClusters] = useState<LBClusterItem[]>([])
+  const [groupFilter, setGroupFilter] = useState<string>('all')
+  const [loading, setLoading] = useState(false)
 
   const refreshClusters = useCallback(async () => {
     if (!user) return
-    const res = await api.get<LBClusterItem[]>('/clusters')
-    setClusters(res.data)
-    setActiveClusterId((prev) => {
-      if (prev && res.data.some((c) => c.id === prev)) return prev
-      return res.data[0]?.id ?? null
-    })
+    setLoading(true)
+    try {
+      const res = await api.get<LBClusterItem[]>('/clusters')
+      setAllClusters(res.data)
+    } finally {
+      setLoading(false)
+    }
   }, [user])
 
   useEffect(() => {
     refreshClusters()
   }, [refreshClusters])
 
-  const activeCluster = clusters.find((c) => c.id === activeClusterId) || null
+  const groups = useMemo(() => {
+    const set = new Set<string>()
+    for (const c of allClusters) {
+      const g = (c.environment || '').trim()
+      if (g) set.add(g)
+    }
+    return Array.from(set)
+  }, [allClusters])
+
+  const clusters = useMemo(() => {
+    if (groupFilter === 'all') return allClusters
+    return allClusters.filter((c) => (c.environment || '').trim() === groupFilter)
+  }, [allClusters, groupFilter])
 
   return (
     <ClusterContext.Provider
       value={{
+        allClusters,
         clusters,
-        activeClusterId,
-        activeCluster,
-        setActiveClusterId,
+        groups,
+        groupFilter,
+        setGroupFilter,
+        loading,
         refreshClusters
       }}
     >
