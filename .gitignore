@@ -3,6 +3,7 @@ __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
+.build-venv/
 venv/
 .pytest_cache/
 
@@ -18,6 +19,12 @@ backend/data/
 *.db
 *.sqlite
 *.log
+
+# Build & Release artifacts
+dist/
+build/
+*.spec
+*.tar.gz
 
 # IDE
 .vscode/

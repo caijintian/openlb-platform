@@ -1,0 +1,16 @@
+[Unit]
+Description=OpenLB UI Control Plane
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=/opt/openlb
+EnvironmentFile=-/opt/openlb/.env
+ExecStart=/opt/openlb/openlb --host 0.0.0.0 --port 8060 --data-dir /opt/openlb/data
+Restart=always
+RestartSec=3
+LimitNOFILE=65535
+
+[Install]
+WantedBy=multi-user.target

@@ -327,3 +327,21 @@ def test_cluster_ha_vip_failover_and_failback_reconciliation(client: TestClient)
         assert ser2["vip_failover_active"] is True
     finally:
         db.close()
+
+
+def test_standalone_cli_env_and_dotenv(tmp_path):
+    import os
+    from pathlib import Path
+    from app.config import _load_dotenv_file
+
+    env_f = tmp_path / ".env"
+    env_f.write_text('OPENLB_PORT=19090\n# comment\nADMIN_USERNAME="ops_root"\n', encoding="utf-8")
+    os.environ.pop("OPENLB_PORT", None)
+    _load_dotenv_file(env_f)
+    assert os.environ.get("OPENLB_PORT") == "19090"
+
+    import openlb_cli
+    ns = type("Args", (), {"env_file": str(env_f), "data_dir": str(tmp_path / "custom_data")})()
+    openlb_cli._apply_prestart_env(ns)
+    assert os.environ["OPENLB_ENV_FILE"] == str(env_f.resolve())
+    assert Path(os.environ["DATA_DIR"]) == (tmp_path / "custom_data").resolve()

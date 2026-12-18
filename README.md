@@ -100,7 +100,51 @@ flowchart LR
 
 ## 快速部署
 
-### 方式一：Docker Compose 一键启动（推荐）
+### 方式一：Linux 单文件二进制部署（推荐，免 Node.js / 免 Python）
+
+单文件二进制内置完整前端控制台、后端控制面与 Python 运行时，开箱即用：
+
+**1. 解压并直接运行：**
+
+```bash
+# 从 GitHub Releases 下载最新发行包后解压（或使用下方脚本自编译）
+tar -xzf openlb-linux-amd64.tar.gz
+cd openlb-linux-amd64
+
+cp .env.example .env
+# 生产环境请务必修改 .env 中的 MASTER_KEY、JWT_SECRET 与管理员密码
+chmod +x ./openlb
+./openlb --host 0.0.0.0 --port 8060
+```
+
+常用启动参数：`./openlb --host 0.0.0.0 --port 8060 --data-dir /opt/openlb/data --env-file /opt/openlb/.env`（可执行 `./openlb --help` 或 `./openlb --version` 查看帮助与版本）。
+
+启动后访问 `http://<SERVER_IP>:8060`，初始管理员默认凭据为 `admin` / `admin`。
+
+**2. 注册 systemd 后台常驻服务（生产推荐）：**
+
+```bash
+sudo mkdir -p /opt/openlb/data
+sudo cp openlb .env.example openlb.service /opt/openlb/
+sudo cp /opt/openlb/.env.example /opt/openlb/.env
+sudo cp /opt/openlb/openlb.service /etc/systemd/system/openlb.service
+
+sudo systemctl daemon-reload
+sudo systemctl enable --now openlb
+sudo systemctl status openlb --no-pager
+```
+
+**3. 如需在 Linux 主机自行编译单文件二进制：**
+
+```bash
+chmod +x scripts/build_linux_binary.sh
+bash scripts/build_linux_binary.sh
+# 产物输出至 dist/openlb-linux-amd64.tar.gz、dist/openlb-linux-amd64 与 dist/checksums.txt
+```
+
+推送版本标签（例如 `git tag v1.0.0 && git push origin v1.0.0`）或在 GitHub Actions 手动触发 `.github/workflows/release.yml`，也会自动构建并发布 Linux 二进制发行包。
+
+### 方式二：Docker Compose 一键启动
 
 ```bash
 git clone git@github.com:caijintian/openlb-platform.git
@@ -115,29 +159,11 @@ docker compose up -d --build
 - **用户名**：`admin`
 - **密码**：`admin`
 
-### 方式二：本地源码开发与单端口托管
-
-**1. 构建前端产物并启动后端：**
-
-```bash
-# 安装并构建前端至 backend/static_dist
-cd web
-npm install
-npm run build:backend
-
-# 初始化 Python 环境并启动控制面
-cd ../backend
-python -m venv .venv
-# Windows: .\.venv\Scripts\python.exe -m pip install -r requirements.txt
-# Linux:   ./.venv/bin/pip install -r requirements.txt
-.\.venv\Scripts\python.exe -m uvicorn app.main:app --host 0.0.0.0 --port 8060
-```
-
-**2. 运行后端自动化测试：**
+### 运行后端自动化测试
 
 ```bash
 cd backend
-.\.venv\Scripts\pytest.exe -v
+pytest -v
 ```
 
 ### 环境变量说明（`.env.example`）
@@ -221,6 +247,7 @@ openlb-platform/
 │   │   ├── security.py                  # JWT 认证、18 项权限定义与实例作用域校验
 │   │   ├── routers/                     # 认证/RBAC、实例/节点、转发规则、证书、可观测路由
 │   │   └── services/                    # SSH 引擎驱动、配置渲染解析、巡检采样、Prometheus 导出
+│   ├── openlb_cli.py                    # 单文件二进制与 CLI 启动入口
 │   ├── tests/                           # 生命周期、RBAC、解析器与 HA 对账自动化测试
 │   ├── pytest.ini
 │   └── requirements.txt
@@ -231,6 +258,10 @@ openlb-platform/
 │       ├── components/                  # 控制台布局与可复用语义/图表/拓扑组件
 │       ├── context/                     # 登录上下文与实例状态上下文
 │       └── pages/                       # 监控、实例、监听、后端组、证书、凭据、审计与权限页
+├── scripts/
+│   ├── build_linux_binary.sh            # Linux 单文件二进制一键构建脚本
+│   └── openlb.service                   # systemd 守护进程服务模板
+├── .github/workflows/release.yml        # GitHub Actions Linux 二进制自动构建发布流水线
 ├── docs/images/                         # README 控制台实机截图
 ├── Dockerfile
 ├── docker-compose.yaml
