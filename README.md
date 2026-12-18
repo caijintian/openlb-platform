@@ -2,7 +2,7 @@
 
 <img src="web/public/favicon.svg" alt="OpenLB Logo" width="64" height="64" />
 
-# OpenLB Enterprise Platform
+# OpenLB UI
 
 **免侵入、零配置感知的开源双引擎负载均衡统一控制平面**
 
